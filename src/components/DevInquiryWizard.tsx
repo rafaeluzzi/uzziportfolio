@@ -48,6 +48,7 @@ const DevInquiryWizard: React.FC<DevInquiryWizardProps> = ({ projectType, onClos
       setSummary(data.summary);
       setClassification(data.classification);
       setAiInspiration(data.inspirationOptions || []);
+      console.log('AI response:', JSON.stringify(data));
       setStep(1);
     } catch (err) {
       setAiError('Sorry, something went wrong. Please try again.');
@@ -126,7 +127,7 @@ const DevInquiryWizard: React.FC<DevInquiryWizardProps> = ({ projectType, onClos
             <h2 className="text-xl font-bold text-primary-400 mb-4">Similar Product Inspiration</h2>
             <p className="mb-4">We analyzed your input and found these matches:</p>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {(inspirationOptions[projectType] || defaultOptions).map((label) => (
+              {(aiInspiration.length > 0 ? aiInspiration : (inspirationOptions[projectType] || defaultOptions)).map((label) => (
                 <button
                   key={label}
                   onClick={() => handleInspirationSelect(label)}

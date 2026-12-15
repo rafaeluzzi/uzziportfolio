@@ -1,119 +1,150 @@
 import { useEffect, useState, useRef } from 'react';
-import { Music } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { Music, Pause, Play } from 'lucide-react';
 import GlassCard from './GlassCard';
 
-interface SpotifyTrack {
+interface PlayingTrack {
   name: string;
   artist: string;
   url: string;
-  embedUrl: string;
+  image: string;
+  nowPlaying: boolean;
 }
 
 export function NowPlaying() {
-  const [track, setTrack] = useState<SpotifyTrack | null>(null);
-  const [lastTrackId, setLastTrackId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [track, setTrack] = useState<PlayingTrack | null>(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [playTitle, setPlayTitle] = useState<string>("I'm Now Playing");
-  const [iframeWidth, setIframeWidth] = useState(200);
-  const parentRef = useRef<HTMLDivElement>(null);
-  const [isDesktop, setIsDesktop] = useState(
-    typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
-  );
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const trackKey = track ? `${track.name}-${track.artist}` : '';
 
   useEffect(() => {
-    if (!parentRef.current) return;
-    const handleResize = () => {
-      if (parentRef.current) {
-        setIframeWidth(Math.max(224, parentRef.current.offsetWidth));
-        parentRef.current.scrollLeft = parentRef.current.scrollWidth;
-      }
-    };
-    handleResize(); // set initial width
+    let cancelled = false;
+    let retryTimer: number | undefined;
 
-    const resizeObserver = new window.ResizeObserver(handleResize);
-    resizeObserver.observe(parentRef.current);
-
-    return () => {
-      resizeObserver.disconnect();
-    };
-  }, []);
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia('(min-width: 1024px)');
-    const handler = () => setIsDesktop(mediaQuery.matches);
-    mediaQuery.addEventListener('change', handler);
-    return () => mediaQuery.removeEventListener('change', handler);
-  }, []);
-
-  useEffect(() => {
     async function fetchNowPlaying() {
       try {
         const lastFmRes = await fetch(
-          `https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=rafincruz&api_key=d4308d50b878612068da3cccf7bd9a71&format=json&limit=1`
+          'https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=rafaeluzzi&api_key=87ae9cc359d8665cc952f292f602f0ff&format=json&limit=1'
         );
         if (lastFmRes.status === 429) {
-          console.warn('Last.fm rate limit hit, retrying in 1s');
-          setTimeout(fetchNowPlaying, 1000);
+          retryTimer = window.setTimeout(fetchNowPlaying, 1000);
           return;
         }
         const lastFmData = await lastFmRes.json();
         const recentTrack = lastFmData.recenttracks?.track?.[0];
+        const nowPlaying = recentTrack?.['@attr']?.nowplaying === 'true';
 
-        setPlayTitle(
-          recentTrack && recentTrack['@attr']?.nowplaying === 'true'
-            ? "I'm Now Playing"
-            : "Last Played Track"
-        );
+        if (cancelled) return;
 
-        if (!recentTrack || !recentTrack.name || !recentTrack.artist?.['#text']) {
+        setPlayTitle(nowPlaying ? "I'm Now Playing" : 'Last Played Track');
+
+        if (!recentTrack?.name || !recentTrack.artist?.['#text']) {
+          setTrack(null);
           setIsLoading(false);
           return;
         }
 
-        const trackId = `${recentTrack.name}-${recentTrack.artist['#text']}`;
-        if (trackId === lastTrackId) return;
+        const images = Array.isArray(recentTrack.image) ? recentTrack.image : [];
+        const image =
+          images.find((img: { size?: string; '#text'?: string }) => img.size === 'extralarge')?.['#text'] ||
+          images.at(-1)?.['#text'] ||
+          '';
 
-        setIsLoading(true);
-        setProgress(0);
+        const nextTrack: PlayingTrack = {
+          name: recentTrack.name,
+          artist: recentTrack.artist['#text'],
+          url: recentTrack.url,
+          image,
+          nowPlaying,
+        };
 
-        const trackName = recentTrack.name;
-        const artistName = recentTrack.artist['#text'];
-        const query = `${trackName} ${artistName}`;
-
-        const spotifyRes = await fetch(
-          `/.netlify/functions/spotify?q=${encodeURIComponent(query)}`
-        );
-
-        if (spotifyRes.ok) {
-          const data = await spotifyRes.json();
-          const interval = setInterval(() => {
-            setProgress((prev) => {
-              const newProgress = prev + Math.random() * 15;
-              if (newProgress >= 100) {
-                clearInterval(interval);
-                setTrack(data);
-                setLastTrackId(trackId);
-                setIsLoading(false);
-              }
-              return newProgress > 100 ? 100 : newProgress;
-            });
-          }, 200);
-        } else {
-          console.error('Spotify API error:', spotifyRes.status);
-          setIsLoading(false);
-        }
+        setTrack((current) => {
+          if (
+            current &&
+            current.name === nextTrack.name &&
+            current.artist === nextTrack.artist &&
+            current.nowPlaying === nextTrack.nowPlaying &&
+            current.image === nextTrack.image
+          ) {
+            return current;
+          }
+          return nextTrack;
+        });
+        setIsLoading(false);
       } catch (error) {
         console.error('Error fetching now playing:', error);
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }
 
     fetchNowPlaying();
-    const interval = setInterval(fetchNowPlaying, 15000);
-    return () => clearInterval(interval);
-  }, [lastTrackId]);
+    const interval = window.setInterval(fetchNowPlaying, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!trackKey || !track) {
+      setPreviewUrl('');
+      return;
+    }
+
+    const query = `${track.name} ${track.artist}`;
+    let cancelled = false;
+
+    async function fetchPreview() {
+      try {
+        const response = await fetch(
+          `/.netlify/functions/spotify?q=${encodeURIComponent(query)}`
+        );
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!response.ok || !contentType.includes('application/json')) return;
+        const data = await response.json();
+        if (!cancelled) setPreviewUrl(data.previewUrl || '');
+      } catch (error) {
+        console.error('Error fetching track preview:', error);
+      }
+    }
+
+    setPreviewUrl('');
+    setIsPlaying(false);
+    fetchPreview();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [trackKey, track]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.pause();
+    audio.currentTime = 0;
+    setIsPlaying(false);
+  }, [previewUrl]);
+
+  async function togglePlay() {
+    const audio = audioRef.current;
+    if (!audio || !previewUrl) return;
+
+    if (isPlaying) {
+      audio.pause();
+      setIsPlaying(false);
+      return;
+    }
+
+    try {
+      await audio.play();
+      setIsPlaying(true);
+    } catch (error) {
+      console.error('Error playing preview:', error);
+    }
+  }
 
   return (
     <GlassCard
@@ -121,52 +152,55 @@ export function NowPlaying() {
       className="col-span-8 row-span-2"
       label={playTitle}
     >
-      <div
-        ref={parentRef}
-        style={{
-          width: '100%',
-          overflowX: isDesktop ? 'hidden' : 'auto',
-          overflowY: 'hidden',
-        }}
-      >
-        {isLoading ? (
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-              alignItems: 'center',
-              height: '152px',
-            }}
-          >
-            <motion.div
-              className="w-64 h-1 bg-dark-100 rounded-full overflow-hidden mb-4"
-              initial={{ width: 0 }}
-              animate={{ width: 256 }}
-              transition={{ duration: 0.5, delay: 0.3 }}
-            >
-              <motion.div
-                className="h-full bg-gradient-to-r from-primary-500 to-secondary-500"
-                initial={{ width: '0%' }}
-                animate={{ width: `${progress}%` }}
-                transition={{ duration: 0.1 }}
-              />
-            </motion.div>
-            <div className="text-sm text-light-300 font-mono">
-              {progress < 100 ? 'Track updating...' : 'Track updated!'}
-            </div>
+      <div className="h-[152px]">
+        {isLoading && !track ? (
+          <div className="flex h-full items-center justify-center text-sm text-light-300">
+            Loading track...
           </div>
         ) : track ? (
-          <iframe
-            style={{ borderRadius: '12px' }}
-            src={`${track.embedUrl}?utm_source=generator&theme=0`}
-            width={iframeWidth}
-            height="152"
-            allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-            loading="lazy"
-          ></iframe>
+          <div className="flex h-full items-center gap-3">
+            {track.image ? (
+              <img
+                src={track.image}
+                alt=""
+                className="h-[104px] w-[104px] shrink-0 rounded-xl object-cover"
+              />
+            ) : (
+              <div className="flex h-[104px] w-[104px] shrink-0 items-center justify-center rounded-xl bg-dark-100">
+                <Music className="text-light-300" size={28} />
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <a
+                href={track.url}
+                target="_blank"
+                rel="noreferrer"
+                className="block truncate text-sm font-medium text-light-100 hover:text-primary-400"
+              >
+                {track.name}
+              </a>
+              <p className="truncate text-xs text-light-300">{track.artist}</p>
+              <button
+                type="button"
+                onClick={togglePlay}
+                disabled={!previewUrl}
+                className="mt-3 inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs text-light-100 disabled:cursor-default disabled:opacity-60"
+              >
+                {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+                {previewUrl ? (isPlaying ? 'Pause preview' : 'Play preview') : 'Finding preview...'}
+              </button>
+              <audio
+                ref={audioRef}
+                src={previewUrl || undefined}
+                preload="none"
+                onEnded={() => setIsPlaying(false)}
+              />
+            </div>
+          </div>
         ) : (
-          <div className="text-light-300 text-center">No track playing</div>
+          <div className="flex h-full items-center justify-center text-center text-light-300">
+            No track playing
+          </div>
         )}
       </div>
     </GlassCard>
